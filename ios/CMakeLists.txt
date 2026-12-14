@@ -107,7 +107,7 @@ set(REXGLUE_ENABLE_DESKTOP_SDL_BACKENDS OFF CACHE BOOL "" FORCE)
 # The presenter's FSR 1.0 and CAS, as on Android (see there for why). Across
 # the whole tree except the generated code.
 add_compile_definitions(
-    $<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,nfsmw_recomp>>:REX_HAS_FIDELITYFX_SDK=1>)
+    $<$<NOT:$<BOOL:$<TARGET_PROPERTY:NFSMW_IS_RECOMP>>>:REX_HAS_FIDELITYFX_SDK=1>)
 
 add_subdirectory("${NFSMW_SDK}" rexglue-sdk)
 
@@ -123,14 +123,31 @@ target_link_libraries(nfsmw_headers INTERFACE
     spirv-tools-headers)
 
 # -----------------------------------------------------------------------------
-#  Generated game code, if any
+#  Generated game code, if any (single edition or multi-edition)
 # -----------------------------------------------------------------------------
 set(NFSMW_WITH_GAME OFF)
-if(EXISTS "${NFSMW_GEN_DIR}/sources.cmake")
+set(NFSMW_MULTI_EDITION OFF)
+set(_edition_gen_roots "")
+file(GLOB _multi_candidates LIST_DIRECTORIES true
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/editions/*")
+foreach(_cand IN LISTS _multi_candidates)
+    if(EXISTS "${_cand}/default/sources.cmake" AND EXISTS "${_cand}/edicion.json")
+        list(APPEND _edition_gen_roots "${_cand}")
+    endif()
+endforeach()
+list(SORT _edition_gen_roots)
+
+if(_edition_gen_roots)
+    set(NFSMW_WITH_GAME ON)
+    set(NFSMW_MULTI_EDITION ON)
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS recomp=${NFSMW_JOBS_RECOMP})
+    message(STATUS "NFSMW: multi-edition build (${_edition_gen_roots})")
+elseif(EXISTS "${NFSMW_GEN_DIR}/sources.cmake")
     set(NFSMW_WITH_GAME ON)
     include("${NFSMW_GEN_DIR}/sources.cmake")
 
     add_library(nfsmw_recomp STATIC ${GENERATED_SOURCES})
+    set_target_properties(nfsmw_recomp PROPERTIES NFSMW_IS_RECOMP ON)
     target_include_directories(nfsmw_recomp PRIVATE
         "${NFSMW_REPO}/app"
         "${NFSMW_REPO}/common/src"
@@ -163,6 +180,7 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
 
 add_executable(nfsmw MACOSX_BUNDLE
     src/ios_main.mm
+    src/iso_edition.cpp
     src/hud_upscale.mm
     src/ui_texture_prep.mm
     src/launcher.mm
@@ -215,31 +233,35 @@ endif()
 target_compile_definitions(nfsmw PRIVATE
     REXGLUE_BUILD_CONFIG="$<CONFIG>"
     NFSMW_WITH_GAME=$<BOOL:${NFSMW_WITH_GAME}>
+    NFSMW_MULTI_EDITION=$<BOOL:${NFSMW_MULTI_EDITION}>
     NFSMW_GAME_LANGUAGE="${NFSMW_GAME_LANGUAGE}"
     NFSMW_GAME_COUNTRY="${NFSMW_GAME_COUNTRY}")
 
-if(NFSMW_WITH_GAME)
-    # The sources that name game functions and data BY ADDRESS. The addresses
-    # are those of the reference edition (PAL Spain): for it they compile as
-    # they are; for another, translated (below), exactly as on Android.
-    #
-    # common/src: the game-side code shared with the original project
-    # (render_targets.cpp is its Android port's render-target hook, unchanged
-    # but for the iOS fixes marked in it). game_hooks.cpp is the iOS copy of
-    # the Android ganchos.cpp (Apple's futex).
-    set(NFSMW_GAME_SOURCES
+set(_edition_plugin_targets "")
+set(_edition_plugin_copy_cmds "")
+set(_edition_plugin_sign_cmds "")
+
+function(nfsmw_attach_edition _target _recomp_target _gen_root _is_plugin)
+    set(_gen_dir "${_gen_root}/default")
+    set(_ed_json "${_gen_root}/edicion.json")
+    set(_ed_name "")
+    if(EXISTS "${_ed_json}")
+        file(READ "${_ed_json}" _ed_content)
+        string(JSON _ed_is_ref GET "${_ed_content}" referencia)
+        if(NOT _ed_is_ref)
+            string(JSON _ed_name GET "${_ed_content}" tabla)
+        endif()
+    endif()
+
+    set(_game_sources
         "${CMAKE_CURRENT_SOURCE_DIR}/src/game_app.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/game_hooks.cpp"
         "${NFSMW_REPO}/common/src/render_targets.cpp"
         "${NFSMW_REPO}/common/src/nfsmw_menu.cpp")
 
-    if(NFSMW_EDITION)
-        # Every address in those sources and their headers is mapped to the
-        # edition's with its table (tools/ediciones/<edition>/direcciones.tsv),
-        # and the copies are compiled. A hook at the Spanish address would land,
-        # in another edition, in the middle of another function.
+    if(_ed_name)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
-        set(_translated "${NFSMW_GENERATED}/edicion/src")
+        set(_translated "${_gen_root}/edicion/src")
         file(GLOB _headers CONFIGURE_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h" "${NFSMW_REPO}/common/src/*.h")
         # Private to the USA-only native_register_batches.cpp below. These are
@@ -247,45 +269,32 @@ if(NFSMW_WITH_GAME)
         list(REMOVE_ITEM _headers "${CMAKE_CURRENT_SOURCE_DIR}/src/native_register_batch.h")
         set(_sources "")
         set(_outputs "")
-        foreach(_origin IN LISTS NFSMW_GAME_SOURCES _headers)
+        foreach(_origin IN LISTS _game_sources _headers)
             get_filename_component(_name "${_origin}" NAME)
             list(APPEND _outputs "${_translated}/${_name}")
-            if(_origin IN_LIST NFSMW_GAME_SOURCES)
+            if(_origin IN_LIST _game_sources)
                 list(APPEND _sources "${_translated}/${_name}")
             endif()
         endforeach()
         add_custom_command(
             OUTPUT ${_outputs}
             COMMAND Python3::Interpreter "${NFSMW_REPO}/tools/ediciones/ediciones.py"
-                    fuentes "${NFSMW_EDITION}" "${_translated}"
-                    ${NFSMW_GAME_SOURCES} ${_headers}
-            DEPENDS ${NFSMW_GAME_SOURCES} ${_headers}
+                    fuentes "${_ed_name}" "${_translated}"
+                    ${_game_sources} ${_headers}
+            DEPENDS ${_game_sources} ${_headers}
                     "${NFSMW_REPO}/tools/ediciones/ediciones.py"
-                    "${NFSMW_REPO}/tools/ediciones/${NFSMW_EDITION}/direcciones.tsv"
-            COMMENT "NFSMW: hook addresses to the '${NFSMW_EDITION}' edition"
+                    "${NFSMW_REPO}/tools/ediciones/${_ed_name}/direcciones.tsv"
+            COMMENT "NFSMW: hook addresses to the '${_ed_name}' edition"
             VERBATIM)
-        target_sources(nfsmw PRIVATE ${_outputs})
-        # Ahead of app/src: whoever includes nfsmw_app.h gets the translated
-        # one. And the originals' folder, for what they include by relative
-        # path (audio/...), which the copy no longer finds on its own.
-        target_include_directories(nfsmw PRIVATE "${_translated}")
-        set(NFSMW_GAME_SOURCES ${_sources})
-        message(STATUS "NFSMW: edition '${NFSMW_EDITION}', hooks translated in ${_translated}")
+        target_sources(${_target} PRIVATE ${_outputs})
+        target_include_directories(${_target} PRIVATE "${_translated}")
+        set(_game_sources ${_sources})
+        message(STATUS "NFSMW: edition '${_ed_name}', hooks translated in ${_translated}")
     else()
         message(STATUS "NFSMW: reference edition (PAL Spain)")
     endif()
 
-    # windowed_app_main_sdl.cpp is NOT compiled: ios_main.mm is the entry
-    # point. Outside Android the SDK is not in "apps in a library" mode, so
-    # REX_DEFINE_APP (game_app.cpp) defines GetWindowedAppCreator(), which
-    # ios_main.mm calls.
-    # Black Edition content needs a larger record pool than the game has
-    # (src/game_pool.cpp): USA addresses, plus edits to the generated code that
-    # tools/ios/generate_code.py makes (tools/ios/patch_game_pool.py). Without
-    # them, starting the career freezes with Black Edition on.
-    # These features are written with USA addresses. PAL Europe builds them
-    # too, from copies translated with tools/ediciones/pal_eu/desde_usa.tsv.
-    if(NFSMW_EDITION STREQUAL "usa" OR NFSMW_EDITION STREQUAL "pal_eu")
+    if(_ed_name STREQUAL "usa" OR _ed_name STREQUAL "pal_eu")
         execute_process(
             COMMAND "${CMAKE_COMMAND}" -E env "NFSMW_SDK=${NFSMW_SDK}"
                 "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_ios_register_batches.py" --status
@@ -295,114 +304,191 @@ if(NFSMW_WITH_GAME)
             message(FATAL_ERROR "SDK lacks ordered register-batch consumer. Run NFSMW_SDK=${NFSMW_SDK} python3 tools/ios/patch_ios_register_batches.py")
         endif()
         execute_process(
-            COMMAND "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_pool.py" --status
+            COMMAND "${CMAKE_COMMAND}" -E env "NFSMW_EDITION_JSON=${_ed_json}"
+                "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_pool.py" --dir "${_gen_dir}" --status
             OUTPUT_VARIABLE _pool OUTPUT_STRIP_TRAILING_WHITESPACE)
         if(NOT _pool MATCHES "^\\[pool\\] applied")
-            message(FATAL_ERROR "NFSMW: the generated code lacks the record pool edits "
-                "(${_pool}). Run: python3 tools/ios/patch_game_pool.py")
+            message(FATAL_ERROR "NFSMW (${_ed_name}): the generated code lacks the record pool edits "
+                "(${_pool}). Run: python3 tools/ios/patch_game_pool.py --dir ${_gen_dir}")
         endif()
         set(_usa_sources src/game_pool.cpp src/game_save_id.cpp src/multiplayer/game_lan.cpp src/multiplayer/game_lan_roster.cpp src/multiplayer/game_pc_udp.cpp src/multiplayer/game_pc_race.cpp src/multiplayer/game_pc_car.cpp)
-        message(STATUS "NFSMW: ${_pool}")
-        # Extra Options features (src/game_extra_options.cpp), with their edits
-        # to the generated code (tools/ios/patch_game_extra_options.py).
+        message(STATUS "NFSMW (${_ed_name}): ${_pool}")
         execute_process(
-            COMMAND "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_extra_options.py"
-                    --status
+            COMMAND "${CMAKE_COMMAND}" -E env "NFSMW_EDITION_JSON=${_ed_json}"
+                "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_extra_options.py"
+                --dir "${_gen_dir}" --status
             OUTPUT_VARIABLE _extra OUTPUT_STRIP_TRAILING_WHITESPACE)
         if(NOT _extra MATCHES "^\\[extra-options\\] applied")
-            message(FATAL_ERROR "NFSMW: the generated code lacks the Extra Options edits "
-                "(${_extra}). Run: python3 tools/ios/patch_game_extra_options.py")
+            message(FATAL_ERROR "NFSMW (${_ed_name}): the generated code lacks the Extra Options edits "
+                "(${_extra}). Run: python3 tools/ios/patch_game_extra_options.py --dir ${_gen_dir}")
         endif()
         list(APPEND _usa_sources src/game_extra_options.cpp src/render_probe.cpp
             src/game_scene_size.cpp src/game_state.cpp src/keyboard_context.cpp src/keyboard_prompts.mm src/camera_look.cpp src/game_job_wait.cpp src/game_handoff_wait.cpp src/game_audio_budget.cpp src/game_gpr_helpers.cpp src/adaptive_qos.cpp src/frame_clock.cpp src/native_draw_census.cpp src/game_pass_cadence.cpp src/game_queue_wait.cpp
             src/native_metal_probe.mm src/native_renderer.mm src/native_register_batches.cpp src/game_constant_descriptors.cpp)
-        message(STATUS "NFSMW: ${_extra}")
+        message(STATUS "NFSMW (${_ed_name}): ${_extra}")
         execute_process(
-            COMMAND "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_constant_copies.py"
-                    --status
+            COMMAND "${CMAKE_COMMAND}" -E env "NFSMW_EDITION_JSON=${_ed_json}"
+                "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_constant_copies.py"
+                --dir "${_gen_dir}" --status
             RESULT_VARIABLE _copies_result
             OUTPUT_VARIABLE _copies OUTPUT_STRIP_TRAILING_WHITESPACE)
         if(NOT _copies_result EQUAL 0 OR NOT _copies MATCHES "^\\[constant-copies\\] applied")
-            message(FATAL_ERROR "NFSMW: generated code lacks native constant copy edits. "
-                "Run: python3 tools/ios/patch_game_constant_copies.py")
+            message(FATAL_ERROR "NFSMW (${_ed_name}): generated code lacks native constant copy edits. "
+                "Run: python3 tools/ios/patch_game_constant_copies.py --dir ${_gen_dir}")
         endif()
-        message(STATUS "NFSMW: ${_copies}")
-        target_sources(nfsmw_recomp PRIVATE src/game_constant_copies.h)
+        message(STATUS "NFSMW (${_ed_name}): ${_copies}")
+        target_sources(${_recomp_target} PRIVATE src/game_constant_copies.h)
         execute_process(
-            COMMAND "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_constant_descriptors.py" --status
+            COMMAND "${CMAKE_COMMAND}" -E env "NFSMW_EDITION_JSON=${_ed_json}"
+                "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_constant_descriptors.py"
+                --dir "${_gen_dir}" --status
             RESULT_VARIABLE _descriptors_result
             OUTPUT_VARIABLE _descriptors OUTPUT_STRIP_TRAILING_WHITESPACE)
         if(NOT _descriptors_result EQUAL 0 OR NOT _descriptors MATCHES "^\\[descriptor-runs\\] applied")
-            message(FATAL_ERROR "NFSMW: generated code lacks descriptor-run trial. Run: python3 tools/ios/patch_game_constant_descriptors.py")
+            message(FATAL_ERROR "NFSMW (${_ed_name}): generated code lacks descriptor-run trial. Run: python3 tools/ios/patch_game_constant_descriptors.py --dir ${_gen_dir}")
         endif()
-        target_sources(nfsmw_recomp PRIVATE src/game_constant_descriptors.h)
-        message(STATUS "NFSMW: ${_descriptors}")
+        target_sources(${_recomp_target} PRIVATE src/game_constant_descriptors.h)
+        message(STATUS "NFSMW (${_ed_name}): ${_descriptors}")
         execute_process(
-            COMMAND "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_transform_copies.py"
-                    --status
+            COMMAND "${CMAKE_COMMAND}" -E env "NFSMW_EDITION_JSON=${_ed_json}"
+                "${Python3_EXECUTABLE}" "${NFSMW_REPO}/tools/ios/patch_game_transform_copies.py"
+                --dir "${_gen_dir}" --status
             RESULT_VARIABLE _transforms_result
             OUTPUT_VARIABLE _transforms OUTPUT_STRIP_TRAILING_WHITESPACE)
         if(NOT _transforms_result EQUAL 0 OR NOT _transforms MATCHES "^\\[transform-copies\\] applied")
-            message(FATAL_ERROR "NFSMW: generated code lacks native transform copy edits. "
-                "Run: python3 tools/ios/patch_game_transform_copies.py")
+            message(FATAL_ERROR "NFSMW (${_ed_name}): generated code lacks native transform copy edits. "
+                "Run: python3 tools/ios/patch_game_transform_copies.py --dir ${_gen_dir}")
         endif()
-        message(STATUS "NFSMW: ${_transforms}")
-        target_sources(nfsmw_recomp PRIVATE src/game_transform_copies.h)
+        message(STATUS "NFSMW (${_ed_name}): ${_transforms}")
+        target_sources(${_recomp_target} PRIVATE src/game_transform_copies.h)
         set(_renderer "src/native_renderer.mm")
-        if(NFSMW_EDITION STREQUAL "pal_eu")
-            set(_from_usa "${NFSMW_GENERATED}/edicion/src_usa")
+        if(_ed_name STREQUAL "pal_eu")
+            set(_from_usa "${_gen_root}/edicion/src_usa")
             list(TRANSFORM _usa_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+            set(_usa_headers "${CMAKE_CURRENT_SOURCE_DIR}/src/native_register_batch.h")
             set(_copies "")
-            foreach(_origin IN LISTS _usa_sources)
+            set(_copy_outputs "")
+            foreach(_origin IN LISTS _usa_sources _usa_headers)
                 get_filename_component(_name "${_origin}" NAME)
-                list(APPEND _copies "${_from_usa}/${_name}")
+                list(APPEND _copy_outputs "${_from_usa}/${_name}")
+                if(_origin IN_LIST _usa_sources)
+                    list(APPEND _copies "${_from_usa}/${_name}")
+                endif()
             endforeach()
             add_custom_command(
-                OUTPUT ${_copies}
+                OUTPUT ${_copy_outputs}
                 COMMAND Python3::Interpreter "${NFSMW_REPO}/tools/ediciones/ediciones.py"
-                        fuentes pal_eu --desde usa "${_from_usa}" ${_usa_sources}
-                DEPENDS ${_usa_sources}
+                        fuentes pal_eu --desde usa "${_from_usa}" ${_usa_sources} ${_usa_headers}
+                DEPENDS ${_usa_sources} ${_usa_headers}
                         "${NFSMW_REPO}/tools/ediciones/ediciones.py"
                         "${NFSMW_REPO}/tools/ediciones/pal_eu/desde_usa.tsv"
                 COMMENT "NFSMW: USA addresses of the USA features to the 'pal_eu' edition"
                 VERBATIM)
-            # The multiplayer copies include their neighbours by relative path.
+            # Translated USA headers (native_register_batch.h) and multiplayer
+            # neighbour headers take precedence for the translated copies.
             set_source_files_properties(${_copies} PROPERTIES
-                INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src/multiplayer")
+                INCLUDE_DIRECTORIES "${_from_usa};${CMAKE_CURRENT_SOURCE_DIR}/src/multiplayer")
+            target_sources(${_target} PRIVATE ${_copy_outputs})
             set(_usa_sources ${_copies})
             set(_renderer "${_from_usa}/native_renderer.mm")
         endif()
-        target_sources(nfsmw PRIVATE ${_usa_sources})
-        # Line tables for the native renderer (no code change): Time Profiler samples
-        # from a device trace map to source lines (dsymutil the app's NFSMW).
+        target_sources(${_target} PRIVATE ${_usa_sources})
         set_source_files_properties(${_renderer} PROPERTIES COMPILE_OPTIONS -gline-tables-only)
     else()
-        message(WARNING "NFSMW: no larger record pool for this edition; with Black "
+        message(WARNING "NFSMW (${_ed_name}): no larger record pool for this edition; with Black "
             "Edition on (--black_edition), starting the career may freeze")
     endif()
 
-    target_sources(nfsmw PRIVATE
-        ${NFSMW_GAME_SOURCES}
-        src/audio/coreaudio_driver.mm
-        src/achievements_export.cpp
-        src/battery.mm
-        src/gpu_capture.mm
+    target_sources(${_target} PRIVATE
+        ${_game_sources}
         src/ingame_options.mm
-        src/display_rate.mm
-        src/metal_display_pacer.mm
-        src/lifecycle.mm
-        src/memory_report.mm
         src/touch_controls.mm
         "${NFSMW_SDK}/src/ui/rex_app.cpp")
-    target_include_directories(nfsmw PRIVATE
+    if(NOT _is_plugin)
+        target_sources(${_target} PRIVATE
+            src/audio/coreaudio_driver.mm
+            src/achievements_export.cpp
+            src/battery.mm
+            src/gpu_capture.mm
+            src/display_rate.mm
+            src/metal_display_pacer.mm
+            src/lifecycle.mm
+            src/memory_report.mm)
+    endif()
+    target_include_directories(${_target} PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${NFSMW_REPO}/common/src"
-        "${NFSMW_GEN_DIR}"
+        "${_gen_dir}"
         "${NFSMW_SDK}/src/ui")
-    target_link_libraries(nfsmw PRIVATE nfsmw_recomp
+    target_link_libraries(${_target} PRIVATE ${_recomp_target}
         "-framework AudioToolbox" "-framework AVFoundation" "-framework GameController"
-        "-framework Metal" "-framework QuartzCore" "-framework CoreImage")
+        "-framework Metal" "-framework MetalFX" "-framework QuartzCore" "-framework CoreImage"
+        "-framework Foundation" "-framework UIKit")
+endfunction()
 
+if(NFSMW_WITH_GAME)
+    if(NFSMW_MULTI_EDITION)
+        # Shared host services live in the main NFSMW executable and are
+        # resolved by the dynamically loaded libnfsmw_<edition>.dylib plugins.
+        target_sources(nfsmw PRIVATE
+            src/audio/coreaudio_driver.mm
+            src/achievements_export.cpp
+            src/battery.mm
+            src/gpu_capture.mm
+            src/display_rate.mm
+            src/metal_display_pacer.mm
+            src/lifecycle.mm
+            src/memory_report.mm)
+        target_include_directories(nfsmw PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+            "${NFSMW_REPO}/common/src")
+        target_link_libraries(nfsmw PRIVATE
+            "-framework AudioToolbox" "-framework AVFoundation" "-framework GameController")
+        target_link_options(nfsmw PRIVATE -Wl,-export_dynamic)
+
+        foreach(_ed_root IN LISTS _edition_gen_roots)
+            get_filename_component(_ed_dir_name "${_ed_root}" NAME)
+            set(_ed_gen_dir "${_ed_root}/default")
+            set(GENERATED_SOURCES "")
+            include("${_ed_gen_dir}/sources.cmake")
+
+            set(_recomp_tgt "nfsmw_recomp_${_ed_dir_name}")
+            add_library(${_recomp_tgt} STATIC ${GENERATED_SOURCES})
+            set_target_properties(${_recomp_tgt} PROPERTIES
+                NFSMW_IS_RECOMP ON
+                JOB_POOL_COMPILE recomp)
+            target_include_directories(${_recomp_tgt} PRIVATE
+                "${NFSMW_REPO}/app"
+                "${NFSMW_REPO}/common/src"
+                "${_ed_gen_dir}")
+            target_link_libraries(${_recomp_tgt} PUBLIC rex::runtime nfsmw_headers)
+            rexglue_apply_target_settings(${_recomp_tgt})
+            target_precompile_headers(${_recomp_tgt} PRIVATE "${_ed_gen_dir}/nfsmw_pch.h")
+            target_compile_options(${_recomp_tgt} PRIVATE -gline-tables-only -Wno-unused-variable)
+
+            set(_plugin_tgt "nfsmw_edition_${_ed_dir_name}")
+            add_library(${_plugin_tgt} SHARED)
+            set_target_properties(${_plugin_tgt} PROPERTIES
+                OUTPUT_NAME "nfsmw_${_ed_dir_name}"
+                INSTALL_RPATH "@loader_path")
+            target_compile_options(${_plugin_tgt} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+            target_compile_definitions(${_plugin_tgt} PRIVATE
+                REXGLUE_BUILD_CONFIG="$<CONFIG>"
+                NFSMW_WITH_GAME=1
+                NFSMW_MULTI_EDITION=1
+                NFSMW_EDITION_PLUGIN=1)
+            target_include_directories(${_plugin_tgt} PRIVATE
+                "${NFSMW_SDK}/include"
+                "${NFSMW_SDK}/thirdparty/inja/third_party/include")
+            target_link_libraries(${_plugin_tgt} PRIVATE rex::runtime nfsmw_headers z)
+            target_link_options(${_plugin_tgt} PRIVATE -Wl,-undefined,dynamic_lookup)
+
+            nfsmw_attach_edition(${_plugin_tgt} ${_recomp_tgt} "${_ed_root}" TRUE)
+            list(APPEND _edition_plugin_targets ${_plugin_tgt})
+        endforeach()
+    else()
+        nfsmw_attach_edition(nfsmw nfsmw_recomp "${NFSMW_GENERATED}" FALSE)
+    endif()
 endif()
 
 # The plugin is not linked: the SDK loads it with dlopen. Building it is enough.
@@ -439,10 +525,17 @@ if(NFSMW_HUD_UPSCALE_MODEL AND EXISTS "${NFSMW_HUD_UPSCALE_MODEL}")
 endif()
 set(_app "$<TARGET_BUNDLE_DIR:nfsmw>")
 set(_fw "${_app}/Frameworks")
+foreach(_plugin_tgt IN LISTS _edition_plugin_targets)
+    list(APPEND _edition_plugin_copy_cmds
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${_plugin_tgt}>" "${_fw}/")
+    list(APPEND _edition_plugin_sign_cmds
+        COMMAND codesign --force --sign - --timestamp=none "${_fw}/$<TARGET_FILE_NAME:${_plugin_tgt}>")
+endforeach()
 add_custom_target(nfsmw_package ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_fw}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:rexruntime>" "$<TARGET_FILE:rexgpu-xenos>" "${_fw}/"
+    ${_edition_plugin_copy_cmds}
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${NFSMW_MOLTENVK_FW}" "${_fw}/MoltenVK.framework"
     # The app icon: the asset catalog compiled into Assets.car and the
@@ -476,11 +569,12 @@ add_custom_target(nfsmw_package ALL
     COMMAND codesign --force --sign - --timestamp=none "${_fw}/MoltenVK.framework"
     COMMAND codesign --force --sign - --timestamp=none
             "${_fw}/$<TARGET_FILE_NAME:rexruntime>" "${_fw}/$<TARGET_FILE_NAME:rexgpu-xenos>"
+    ${_edition_plugin_sign_cmds}
     COMMAND codesign --force --sign - --timestamp=none
             --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/nfsmw.entitlements" "${_app}"
     COMMENT "NFSMW: packaging and signing NFSMW.app"
     VERBATIM)
-add_dependencies(nfsmw_package nfsmw rexruntime rexgpu-xenos)
+add_dependencies(nfsmw_package nfsmw rexruntime rexgpu-xenos ${_edition_plugin_targets})
 
 # The .ipa: Payload/NFSMW.app zipped. This is what gets imported into
 # LiveContainer (or SideStore).

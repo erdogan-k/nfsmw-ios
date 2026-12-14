@@ -1,0 +1,105 @@
+name: Build NFSMW iOS IPA (USA / PAL EU)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Build mode: multi (USA + PAL EU in one IPA), pal_eu, or usa"
+        type: choice
+        default: multi
+        options:
+          - multi
+          - pal_eu
+          - usa
+      jobs_recomp:
+        description: "Parallel recomp .cpp compile jobs (2 recommended on GitHub runners to avoid OOM)"
+        type: string
+        default: "2"
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & system info
+        run: |
+          xcodebuild -version
+          sysctl -n hw.memsize | awk '{printf "RAM: %.1f GiB\n", $1/1024/1024/1024}'
+          df -h
+
+      - name: Install CMake and Ninja
+        run: brew install cmake ninja
+
+      - name: Prepare ReXGlue iOS SDK
+        run: |
+          python3 tools/ios/prepare_sdk.py --sdk "$RUNNER_TEMP/nfsmw-sdk"
+
+      - name: Download default.xex file(s) from Secrets
+        env:
+          USA_XEX_URL: ${{ secrets.USA_XEX_URL }}
+          PAL_EU_XEX_URL: ${{ secrets.PAL_EU_XEX_URL }}
+          BUILD_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          download_xex() {
+            local name="$1"
+            local url="$2"
+            local secret_name="$3"
+            local dest="$RUNNER_TEMP/xex/$name/default.xex"
+            if [ -z "$url" ]; then
+              echo "::error::Missing repository secret $secret_name."
+              exit 1
+            fi
+            mkdir -p "$(dirname "$dest")"
+            curl -fL --retry 3 -o "$dest" "$url"
+            local magic
+            magic=$(head -c 4 "$dest")
+            if [ "$magic" != "XEX2" ]; then
+              echo "::error::$dest is not a valid XEX2 binary (got '$magic'). Check your download URL."
+              exit 1
+            fi
+            echo "$name default.xex SHA-256:"
+            shasum -a 256 "$dest"
+          }
+
+          if [ "$BUILD_MODE" = "multi" ] || [ "$BUILD_MODE" = "usa" ]; then
+            download_xex "usa" "$USA_XEX_URL" "USA_XEX_URL"
+          fi
+          if [ "$BUILD_MODE" = "multi" ] || [ "$BUILD_MODE" = "pal_eu" ]; then
+            download_xex "pal_eu" "$PAL_EU_XEX_URL" "PAL_EU_XEX_URL"
+          fi
+
+      - name: Generate recompiled C++ code
+        env:
+          BUILD_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/nfsmw-sdk"
+          if [ "$BUILD_MODE" = "multi" ]; then
+            python3 tools/ios/generate_code.py --sdk "$SDK" --xex "$RUNNER_TEMP/xex/usa/default.xex" --multi
+            python3 tools/ios/generate_code.py --sdk "$SDK" --xex "$RUNNER_TEMP/xex/pal_eu/default.xex" --multi
+          elif [ "$BUILD_MODE" = "pal_eu" ]; then
+            python3 tools/ios/generate_code.py --sdk "$SDK" --xex "$RUNNER_TEMP/xex/pal_eu/default.xex"
+          else
+            python3 tools/ios/generate_code.py --sdk "$SDK" --xex "$RUNNER_TEMP/xex/usa/default.xex"
+          fi
+
+      - name: Configure and build NFSMW.ipa
+        run: |
+          set -euo pipefail
+          cmake --preset ios -S ios -B "$RUNNER_TEMP/build" \
+            -DNFSMW_SDK="$RUNNER_TEMP/nfsmw-sdk" \
+            -DNFSMW_JOBS_RECOMP="${{ inputs.jobs_recomp }}"
+          cmake --build "$RUNNER_TEMP/build" --target ipa -j 3
+          ls -lh ios/build/NFSMW.ipa
+
+      - name: Upload NFSMW.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NFSMW-${{ inputs.mode }}-iOS
+          path: ios/build/NFSMW.ipa
+          retention-days: 7

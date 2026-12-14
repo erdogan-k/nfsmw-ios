@@ -133,10 +133,12 @@ def main():
     ap.add_argument("--rexglue", default=None,
                     help="an already built rexglue CLI FROM THE iOS SDK; without it, it is "
                          "built (or checked up to date) first")
+    ap.add_argument("--multi", action="store_true",
+                    help="write to ios/generated/editions/<edition>/ so CMake bundles "
+                         "multiple editions (e.g. usa + pal_eu) into a single IPA")
     args = ap.parse_args()
     sdk = pathlib.Path(args.sdk).resolve()
     xex = pathlib.Path(args.xex).resolve()
-    out = GENERATED / "default"
 
     if not (sdk / ".nfsmw-ios" / "project-patches.applied").is_file():
         fail(f"No iOS SDK prepared in {sdk}.\n        Run first: python3 tools/ios/prepare_sdk.py")
@@ -153,7 +155,9 @@ def main():
           f"country {info['pais']}")
     if "aviso" in info:
         print(f"     {info['aviso']}")
-    edition_dir = GENERATED / "edicion"
+    gen_root = (GENERATED / "editions" / info["tabla"]) if args.multi else GENERATED
+    out = gen_root / "default"
+    edition_dir = gen_root / "edicion"
     shutil.rmtree(edition_dir, ignore_errors=True)
     if reference:
         manifest = reference_manifest(edition_dir, xex)
@@ -176,71 +180,37 @@ def main():
     # Which edition this code is for: ios/CMakeLists.txt reads it (the game's
     # language and country, and whether the hooks need translating),
     # and the patch scripts below (tools/ios/game_edition.py).
-    with open(GENERATED / "edicion.json", "w", encoding="utf-8", newline="\n") as fh:
+    edicion_json = gen_root / "edicion.json"
+    with open(edicion_json, "w", encoding="utf-8", newline="\n") as fh:
         json.dump({"id": info["id"], "nombre": info["nombre"], "tabla": info["tabla"],
                    "referencia": reference, "idioma": info["idioma"], "pais": info["pais"],
                    "sha256": info["sha256"]}, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
 
+    patch_env = os.environ.copy()
+    patch_env["NFSMW_EDITION_JSON"] = str(edicion_json)
+
     # Black Edition content needs a larger record pool: edits to the generated
     # code (patch_game_pool.py, ios/src/game_pool.cpp). Written with USA
     # addresses; for PAL Europe the scripts move them (game_edition.py).
     if info["tabla"] in ("usa", "pal_eu"):
-        print("\n== Record pool")
-        pool = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_pool.py")), "--dir", str(out)])
-        if pool.returncode:
-            fail("patch_game_pool.py failed. See its output above.")
-        # Extra Options features (patch_game_extra_options.py,
-        # ios/src/game_extra_options.cpp).
-        extra = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_extra_options.py")), "--dir", str(out)])
-        if extra.returncode:
-            fail("patch_game_extra_options.py failed. See its output above.")
-        print("\n== Native constant copies")
-        copies = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_constant_copies.py")), "--dir", str(out)])
-        if copies.returncode:
-            fail("patch_game_constant_copies.py failed. See its output above.")
-        print("\n== Native descriptor runs")
-        descriptors = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_constant_descriptors.py")), "--dir", str(out)])
-        if descriptors.returncode:
-            fail("patch_game_constant_descriptors.py failed. See its output above.")
-        print("\n== Native transform copies")
-        transforms = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_transform_copies.py")), "--dir", str(out)])
-        if transforms.returncode:
-            fail("patch_game_transform_copies.py failed. See its output above.")
-        print("\n== Deferred-call queue ordering")
-        queue = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_deferred_queue.py")), "--dir", str(out)])
-        if queue.returncode:
-            fail("patch_game_deferred_queue.py failed. See its output above.")
-        print("\n== Main loop tick count")
-        ticks = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_frame_ticks.py")), "--dir", str(out)])
-        if ticks.returncode:
-            fail("patch_game_frame_ticks.py failed. See its output above.")
-        world_step = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_world_step_trace.py")), "--dir", str(out)])
-        if world_step.returncode:
-            fail("patch_game_world_step_trace.py failed. See its output above.")
-        sim_steps = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_sim_steps.py")), "--dir", str(out)])
-        if sim_steps.returncode:
-            fail("patch_game_sim_steps.py failed. See its output above.")
-        print("\n== Frame hand-off waits")
-        handoff = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(
-            "patch_game_handoff_wait.py")), "--dir", str(out)])
-        if handoff.returncode:
-            fail("patch_game_handoff_wait.py failed. See its output above.")
-        # dev204/215: reflection/mirror/wet road passes at their update rates
-        # (deferred runner) and the render thread's wait on an empty queue.
-        for name, title in (("patch_game_pass_cadence.py", "Reflection pass cadence"),
-                            ("patch_game_queue_wait.py", "Render thread queue wait")):
+        for name, title in (
+            ("patch_game_pool.py", "Record pool"),
+            ("patch_game_extra_options.py", "Extra Options"),
+            ("patch_game_constant_copies.py", "Native constant copies"),
+            ("patch_game_constant_descriptors.py", "Native descriptor runs"),
+            ("patch_game_transform_copies.py", "Native transform copies"),
+            ("patch_game_deferred_queue.py", "Deferred-call queue ordering"),
+            ("patch_game_frame_ticks.py", "Main loop tick count"),
+            ("patch_game_world_step_trace.py", "World step trace"),
+            ("patch_game_sim_steps.py", "Simulation steps"),
+            ("patch_game_handoff_wait.py", "Frame hand-off waits"),
+            ("patch_game_pass_cadence.py", "Reflection pass cadence"),
+            ("patch_game_queue_wait.py", "Render thread queue wait"),
+        ):
             print(f"\n== {title}")
-            r = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(name)), "--dir", str(out)])
+            r = subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name(name)),
+                                "--dir", str(out)], env=patch_env)
             if r.returncode:
                 fail(f"{name} failed. See its output above.")
 

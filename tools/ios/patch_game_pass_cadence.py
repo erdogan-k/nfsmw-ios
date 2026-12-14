@@ -24,8 +24,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 MARK = "nfsmw-pass-cadence"
 HEAD = game_edition.usa("DEFINE_REX_FUNC(sub_823C8290) {")
 DECL = f'extern "C" bool nfsmw_pass_cadence_skip(uint8_t* base, uint32_t entry, uint32_t fn); // {MARK}\n'
-ANCHOR = "\tctx.lr = 0x823C82F8;\n\tREX_CALL_INDIRECT_FUNC(ctx.ctr.u32);\n"
-PATCHED = ("\tctx.lr = 0x823C82F8;\n"
+ANCHOR = game_edition.usa("\tctx.lr = 0x823C82F8;\n\tREX_CALL_INDIRECT_FUNC(ctx.ctr.u32);\n")
+PATCHED = (game_edition.usa("\tctx.lr = 0x823C82F8;\n") +
            f"\tif (!nfsmw_pass_cadence_skip(base, ctx.r30.u32, ctx.ctr.u32)) REX_CALL_INDIRECT_FUNC(ctx.ctr.u32); // {MARK}\n")
 
 

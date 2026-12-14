@@ -25,7 +25,7 @@ DECL = (f'extern "C" void nfsmw_queue_wait(uint8_t* base, uint32_t queue); // {M
         f'extern "C" void nfsmw_queue_wake(); // {MARK}\n')
 SITES = [
     (game_edition.usa("DEFINE_REX_FUNC(sub_82441B60) {"),
-     "\tctx.lr = 0x82441C5C;\n\tsub_823C8290(ctx, base);\n",
+     game_edition.usa("\tctx.lr = 0x82441C5C;\n\tsub_823C8290(ctx, base);\n"),
      f"\tif (!ctx.r4.u32) nfsmw_queue_wait(base, ctx.r30.u32); // {MARK}\n", False),
     (game_edition.usa("DEFINE_REX_FUNC(sub_823C8210) {"),
      "\t__atomic_thread_fence(__ATOMIC_RELEASE); // nfsmw-deferred-queue\n",

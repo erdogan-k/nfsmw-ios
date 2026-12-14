@@ -1,4 +1,5 @@
 usa	uso	seccion	pal_eu	estado	huella
+82000000	dir	.text	82000000	misma direccion	-
 82033308	dir	.rdata	82033308	misma direccion	-
 82061CC4	dir	.rdata	82061CC4	misma direccion	-
 82061CC8	dir	.rdata	82061CC8	misma direccion	-
@@ -64,6 +65,7 @@ usa	uso	seccion	pal_eu	estado	huella
 823C6858	dir	.text	823C69E8	exacta	49e4caca763570ed
 823C8210	dir	.text	823C83A0	exacta	793f5b524808e1b2
 823C8290	dir	.text	823C8420	exacta	23073a7311514e5d
+823C82F8	dir	.text	823C8488	a mano	-
 824227D0	dir	.text	82422960	exacta	bbc8b683920359ee
 82424988	dir	.text	82424B18	exacta	b3e3ac1fdd31f32d
 82425BD0	dir	.text	82425D60	exacta	c6f537a0c75451a2
@@ -71,6 +73,7 @@ usa	uso	seccion	pal_eu	estado	huella
 82440D80	dir	.text	82440F10	exacta	073f5cc820535b19
 82441B60	dir	.text	82441CF0	exacta	718dd8654ceb972a
 82441BBC	dir	.text	82441D4C	exacta	2891b27c8b5613fd
+82441C5C	dir	.text	82441DEC	a mano	-
 82441DB0	dir	.text	82441F40	exacta	c6fc176ccd4685fb
 82441E4C	dir	.text	82441FDC	exacta	cb5c94c1161edd59
 82441EF0	dir	.text	82442080	exacta	ae6b151bb3ce31e1
@@ -79,6 +82,12 @@ usa	uso	seccion	pal_eu	estado	huella
 82454C18	dir	.text	82454DA8	exacta	d871469ac1ca9b20
 824581A8	dir	.text	82458338	exacta	04ce217a3dbe5f73
 824585E0	dir	.text	82458770	exacta	b0f4f661e74da0f2
+82463338	dir	.text	824634C8	a mano	-
+82463368	dir	.text	824634F8	a mano	-
+82463488	dir	.text	82463618	a mano	-
+82463490	dir	.text	82463620	a mano	-
+82463498	dir	.text	82463628	a mano	-
+824634A0	dir	.text	82463630	a mano	-
 82469920	dir	.text	82469AB0	exacta	05c5f64523603377
 8246C188	dir	.text	8246C318	exacta	6c63151408d0d78f
 824729E0	dir	.text	82472B70	exacta	995d87fa05231b74
@@ -127,6 +136,22 @@ usa	uso	seccion	pal_eu	estado	huella
 82597070	dir	.text	825972B0	exacta	1d347ec2b5f6fb2e
 825987E0	dir	.text	82598A20	exacta	9a902583e3d4da6e
 8259A308	dir	.text	8259A548	exacta	65529a5819f4b913
+825A28A8	dir	.text	825A2AE8	a mano	-
+825A2968	dir	.text	825A2BA8	a mano	-
+825A2A60	dir	.text	825A2CA0	a mano	-
+825A3EC8	dir	.text	825A4108	a mano	-
+825A3F38	dir	.text	825A4178	a mano	-
+825A3F5C	dir	.text	825A419C	a mano	-
+825A3F80	dir	.text	825A41C0	a mano	-
+825A3FA4	dir	.text	825A41E4	a mano	-
+825A3FD0	dir	.text	825A4210	a mano	-
+825A3FFC	dir	.text	825A423C	a mano	-
+825A4020	dir	.text	825A4260	a mano	-
+825A404C	dir	.text	825A428C	a mano	-
+825A4078	dir	.text	825A42B8	a mano	-
+825A40A4	dir	.text	825A42E4	a mano	-
+825A40C8	dir	.text	825A4308	a mano	-
+825E3F40	dir	.text	825E4180	a mano	-
 82601788	dir	.text	826019C8	exacta	e517289d63349caf
 8261ADE8	dir	.text	8261B028	exacta	ef5228213ec5c357
 8261D610	dir	.text	8261D850	exacta	61088cbdce08e788
@@ -134,10 +159,13 @@ usa	uso	seccion	pal_eu	estado	huella
 8261D684	dir	.text	8261D8C4	exacta	1ef9200935d6988d
 8261D698	dir	.text	8261D8D8	exacta	ae3fa65fe9f04f3e
 8262BD18	dir	.text	8262BF58	exacta	b2a3f3c8f84b20d0
+8262D6B8	dir	.text	8262D8F8	a mano	-
 8262D790	dir	.text	8262D9D0	exacta	37427a0b114e4fff
 8262E428	dir	.text	8262E668	exacta	d7f564a19f4d5a39
 82699100	dir	.text	82699340	exacta	2812fe9124bfe25c
+826991D8	dir	.text	82699418	a mano	-
 82699210	dir	.text	82699450	exacta	99068d9a6a5ca8fd
+8269933C	dir	.text	8269957C	a mano	-
 82699378	dir	.text	826995B8	exacta	0fc9cf15086ea218
 828298E0	dir	.text	82829B20	exacta	b667a34fec39b7db
 8282A4F0	dir	.text	8282A730	exacta	52030b46d4e633c3
@@ -164,6 +192,7 @@ usa	uso	seccion	pal_eu	estado	huella
 828FD87C	dir	.data	828FD87C	misma direccion	-
 828FF1F8	dir	.data	828FF1F8	misma direccion	-
 828FF1FC	dir	.data	828FF1FC	misma direccion	-
+82909650	dir	.data	82909650	misma direccion	-
 82A2BD93	dir	.data	82A2BD93	misma direccion	-
 82A2BD94	dir	.data	82A2BD94	misma direccion	-
 82A2C4E4	dir	.data	82A2C4E4	misma direccion	-

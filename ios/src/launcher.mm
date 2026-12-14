@@ -36,6 +36,7 @@
 #include "launcher.h"
 #include "ui_texture_prep.h"
 #include "native_renderer.h"
+#include "iso_edition.h"
 #include "settings_catalog.h"
 #include "settings_ui.h"
 #import <GameController/GameController.h>
@@ -1418,7 +1419,11 @@ void PrepareGraphics() {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
     @autoreleasepool {
       @try {
+#if defined(NFSMW_MULTI_EDITION) && NFSMW_MULTI_EDITION
+        nfsmw::edition::PrepareGraphics([](uint32_t n,uint32_t total,void* raw) {
+#else
         nfsmw_native_prepare_graphics([](uint32_t n,uint32_t total,void* raw) {
+#endif
           auto* s=static_cast<State*>(raw);
           s->total.store(total,std::memory_order_relaxed);
           s->completed.store(n,std::memory_order_relaxed);

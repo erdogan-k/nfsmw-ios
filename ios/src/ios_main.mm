@@ -49,6 +49,7 @@
 #include "battery.h"
 #include "boot_trace.h"
 #include "external_display.h"
+#include "iso_edition.h"
 #include "performance_profile.h"
 #include "launcher.h"
 #include "ui_texture_prep.h"
@@ -116,7 +117,10 @@ fs::path DocumentsFolder() {
 // The Android app's fixed arguments (Ajustes.argumentos) with their default
 // values, minus the ones that do not exist on iOS (android_*,
 // thread_affinity). The command line wins over nfsmw.toml.
-std::vector<std::string> GameArguments(const fs::path& docs, const fs::path& iso) {
+std::vector<std::string> GameArguments(const fs::path& docs, const fs::path& iso,
+                                       const nfsmw::edition::IsoEdition& edition) {
+  const std::string lang = edition.known() ? edition.language : std::string(NFSMW_GAME_LANGUAGE);
+  const std::string country = edition.known() ? edition.country : std::string(NFSMW_GAME_COUNTRY);
   return {
       "--gpu_plugin=xenos",
       "--gpu_backend=vulkan",
@@ -135,9 +139,9 @@ std::vector<std::string> GameArguments(const fs::path& docs, const fs::path& iso
       // Multi-object waits sleep until signalled instead of 1 ms polling
       // (tools/ios/patch_ios_multi_wait.py; default since dev90, CPU cut).
       "--ios_multi_wait=true",
-      // The Xbox 360 language and country of the game's edition (USA).
-      "--user_language=" NFSMW_GAME_LANGUAGE,
-      "--user_country=" NFSMW_GAME_COUNTRY,
+      // The Xbox 360 language and country of the game's edition.
+      "--user_language=" + lang,
+      "--user_country=" + country,
       "--user_data_root=" + (docs / "data").string(),
       "--log_file=" + (docs / "logs" / "nfsmw.log").string(),
       // info, not debug: at debug, parche_anillo's XMA trace alone writes
@@ -377,7 +381,11 @@ int RunGame(int argc, char* argv[], const fs::path& docs) {
   nfsmw::memory::Report("log open");
   nfsmw::memory::TraceLimit();
   nfsmw::memory::StartAllocationTrace((docs / "logs" / "allocs.txt").c_str());
+#if defined(NFSMW_MULTI_EDITION) && NFSMW_MULTI_EDITION
+  nfsmw::memory::StartPressureWatch(&nfsmw::edition::PurgeCaches);
+#else
   nfsmw::memory::StartPressureWatch(&nfsmw_native_purge_caches);
+#endif
   REXLOG_INFO("[battery-group] all five experiments {}; individual overrides replaced; baseline QoS {}",
               REXCVAR_GET(nfsmw_battery_optimizations) ? "on" : "off",
               rex::cvar::Query<bool>("ios_battery_baseline_qos") ? "on" : "off");
@@ -439,7 +447,15 @@ int RunGame(int argc, char* argv[], const fs::path& docs) {
     return EXIT_FAILURE;
   }
   boot::Trace("game: creating the app");
+#if defined(NFSMW_MULTI_EDITION) && NFSMW_MULTI_EDITION
+  std::unique_ptr<rex::ui::WindowedApp> app = nfsmw::edition::CreatePluginApp(context);
+  if (!app) {
+    boot::Trace("game: edition plugin did not create the app");
+    return EXIT_FAILURE;
+  }
+#else
   std::unique_ptr<rex::ui::WindowedApp> app = rex::ui::GetWindowedAppCreator()(context);
+#endif
 
   const auto& names = app->GetPositionalOptions();
   std::map<std::string, std::string> options;
@@ -513,9 +529,35 @@ int main(int argc, char* argv[]) {
   boot::Trace(std::string("mode: ") + (play ? "game" : "probe") +
               (NFSMW_WITH_GAME ? "" : " (this build has no game code)"));
 
+  nfsmw::edition::IsoEdition iso_edition;
+  if (play) {
+    iso_edition = nfsmw::edition::DetectFromIso(iso);
+    if (iso_edition.known()) {
+      boot::Trace("edition: " + iso_edition.name + " (" + iso_edition.id + "), language " +
+                  iso_edition.language + ", country " + iso_edition.country);
+    } else if (!iso_edition.sha256.empty()) {
+      boot::Trace("edition: unknown (default.xex sha256 " + iso_edition.sha256 + ")");
+    } else {
+      boot::Trace("edition: could not read default.xex from ISO");
+    }
+#if defined(NFSMW_MULTI_EDITION) && NFSMW_MULTI_EDITION
+    std::string plugin_error;
+    if (!nfsmw::edition::LoadPlugin(iso_edition.id, plugin_error)) {
+      boot::Trace("edition: plugin load failed: " + plugin_error);
+      const std::string msg =
+          "This ISO edition (" +
+          (iso_edition.known() ? iso_edition.name + " / " + iso_edition.id : "unknown") +
+          ") is not bundled in this IPA.\n\n" + plugin_error;
+      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NFSMW", msg.c_str(), nullptr);
+      return EXIT_FAILURE;
+    }
+    boot::Trace("edition: loaded libnfsmw_" + iso_edition.id + ".dylib");
+#endif
+  }
+
   std::vector<std::string> texts{argc > 0 ? argv[0] : "nfsmw"};
   if (play) {
-    const auto game = GameArguments(docs, iso);
+    const auto game = GameArguments(docs, iso, iso_edition);
     texts.insert(texts.end(), game.begin(), game.end());
     for (const std::string& a : nfsmw::launcher::SettingsArguments(docs)) {
       SetArgument(texts, a);

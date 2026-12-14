@@ -152,4 +152,11 @@ class IosNfsmwApp : public NfsmwApp {
  private:
 };
 
+#if defined(NFSMW_EDITION_PLUGIN) && NFSMW_EDITION_PLUGIN
+extern "C" __attribute__((visibility("default"))) rex::ui::WindowedApp* nfsmw_edition_create_app(
+    rex::ui::WindowedAppContext* ctx) {
+  return IosNfsmwApp::Create(*ctx).release();
+}
+#else
 REX_DEFINE_APP(nfsmw, IosNfsmwApp::Create)
+#endif

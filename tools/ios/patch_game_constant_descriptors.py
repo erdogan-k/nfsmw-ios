@@ -9,11 +9,14 @@ import hashlib
 from pathlib import Path
 import re
 import sys
+import game_edition
 import patch_game_constant_copies as copies
 
 ROOT = Path(__file__).resolve().parents[2]
 GENERATED = ROOT / 'ios/generated/default'
 MARK = 'nfsmw-descriptor-runs'
+HEAD = game_edition.usa('DEFINE_REX_FUNC(sub_82699100) {')
+_USA_DELTA = int(game_edition.usa('82699100'), 16) - 0x82699100
 INCLUDE = '#include "../../src/game_constant_descriptors.h" // ' + MARK + '\n'
 LOCAL = '''\tstatic const bool native_descriptor_runs = FLAGS_nfsmw_native_descriptor_runs_storage_(); // nfsmw-descriptor-runs
 \tnfsmw::constants::descriptors::Counts native_descriptor_counts; // nfsmw-descriptor-runs
@@ -24,8 +27,8 @@ LOCAL = '''\tstatic const bool native_descriptor_runs = FLAGS_nfsmw_native_descr
 '''
 REPORT = '\tif (native_descriptor_sample) nfsmw::constants::descriptors::Report(*native_descriptor_sample); // ' + MARK + '\n'
 SITES = {
-    '826991D8': (False, '965bf79981ceb0b3c67897d2ef412adb61bcf2052666c3287d43480f667125ef'),
-    '8269933C': (True, '7a676ee8ea9391e754f6fb8f1990079de1e7e95d7030a7a4b9485add9f7d0a98'),
+    game_edition.usa('826991D8'): (False, '965bf79981ceb0b3c67897d2ef412adb61bcf2052666c3287d43480f667125ef'),
+    game_edition.usa('8269933C'): (True, '7a676ee8ea9391e754f6fb8f1990079de1e7e95d7030a7a4b9485add9f7d0a98'),
 }
 
 
@@ -67,9 +70,13 @@ def transform(text):
         a = plain.index(f'loc_{label}:\n')
         end = f'\tif (cr6.lt) goto loc_{label};\n'
         b = plain.index(end, a) + len(end)
-        if hashlib.sha256(plain[a:b].encode()).hexdigest() != digest:
+        # For non-USA editions (e.g. pal_eu), back-shift the local sub_82699100
+        # labels/addresses to USA so the exact USA body digest verifies them.
+        body_for_hash = game_edition.shift_addresses(
+            plain[a:b], -_USA_DELTA, 0x82699000 + _USA_DELTA, 0x8269A000 + _USA_DELTA)
+        if hashlib.sha256(body_for_hash.encode()).hexdigest() != digest:
             raise ValueError(f'full descriptor body {label} changed')
-    start = text.index('DEFINE_REX_FUNC(sub_82699100) {')
+    start = text.index(HEAD)
     following = re.search(r'\nDEFINE_REX_FUNC\(', text[start+1:])
     stop = start+1+following.start() if following else len(text)
     function = text[start:stop]
@@ -98,9 +105,9 @@ def main():
     modes.add_argument('--status', action='store_true')
     modes.add_argument('--revert', action='store_true')
     args = ap.parse_args()
-    files = [p for p in args.dir.glob('*.cpp') if 'DEFINE_REX_FUNC(sub_82699100) {' in p.read_text()]
+    files = [p for p in args.dir.glob('*.cpp') if HEAD in p.read_text()]
     if len(files) != 1:
-        raise ValueError('expected one USA constant-commit function')
+        raise ValueError(f'expected one {HEAD[16:-3]} constant-commit function')
     path = files[0]; current = path.read_text()
     original = original_text(current); patched = transform(original)
     if current not in (original, patched):
