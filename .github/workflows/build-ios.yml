@@ -15,10 +15,17 @@ on:
         description: "Parallel recomp .cpp compile jobs (2 recommended on GitHub runners to avoid OOM)"
         type: string
         default: "2"
+      runner:
+        description: "macOS runner label"
+        type: choice
+        default: macos-14
+        options:
+          - macos-14
+          - macos-15
 
 jobs:
   build-ipa:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-14' }}
     timeout-minutes: 180
 
     steps:
