@@ -1,6 +1,8 @@
-# NFSMW Recompiled for iOS
+# NFSMW Recompiled for iOS (PAL Europe / EU ISO Fork)
 
-**Need for Speed: Most Wanted (2005), Xbox 360, running natively on iPhone and iPad.**
+**Need for Speed: Most Wanted (2005), Xbox 360 — PAL Europe (`pal_eu`) & USA ISO editions, running natively on iPhone and iPad.**
+
+> **Fork notice:** This fork of [bep1s69/nfsmw-ios](https://github.com/bep1s69/nfsmw-ios) adds full **PAL Europe (EU) ISO** support for v0.6.2 (updated `pal_eu` address tables and game patch scripts, runtime ISO edition detection, optional single-IPA multi-edition USA + PAL EU builds, and a macOS GitHub Actions IPA build workflow).
 
 **Requires iOS or iPadOS 18 or later.**
 
