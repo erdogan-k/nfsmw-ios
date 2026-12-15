@@ -5097,7 +5097,11 @@ id<MTLSamplerState> SamplerFor(id<MTLDevice> device, bool linear, uint32_t clamp
     sd.tAddressMode = volume_or_cube ? MTLSamplerAddressModeClampToEdge : AddressMode(clamp_y);
     sd.rAddressMode = MTLSamplerAddressModeClampToEdge;
     sd.maxAnisotropy = max_anisotropy;
+#if defined(__IPHONE_26_0)
     if (@available(iOS 26.0, *)) sd.lodBias = float(bias) / 8.0f;
+#else
+    if (@available(iOS 26.0, *)) [sd setValue:@(float(bias) / 8.0f) forKey:@"lodBias"];
+#endif
     sd.supportArgumentBuffers = YES;
     s = [device newSamplerStateWithDescriptor:sd];
   }
