@@ -183,6 +183,27 @@ void StartPressureWatch(void (*on_pressure)()) {
     rex::FlushLogging();
   });
   dispatch_resume(source);
+
+  // On 4 GB iPhones (<= 4.5 GiB physical RAM), proactively purge idle Metal
+  // caches whenever remaining Jetsam headroom drops below 420 MiB so menu/race
+  // transitions stay well below iOS's hard kill limit.
+  if (on_pressure && [NSProcessInfo processInfo].physicalMemory <= (4608ULL << 20)) {
+    static dispatch_source_t headroom_timer = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    if (headroom_timer) {
+      dispatch_source_set_timer(headroom_timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                                2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
+      dispatch_source_set_event_handler(headroom_timer, ^{
+        task_vm_info_data_t vm = {};
+        mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+        if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&vm), &count) == KERN_SUCCESS &&
+            count >= TASK_VM_INFO_REV4_COUNT && vm.limit_bytes_remaining < (420ULL << 20)) {
+          on_pressure();
+        }
+      });
+      dispatch_resume(headroom_timer);
+    }
+  }
 }
 
 void ReportCpu() {

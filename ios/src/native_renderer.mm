@@ -502,7 +502,12 @@ struct PurgeSeen {
     return true;
   }
 };
-constexpr uint64_t kPurgeIdleFrames = 30;
+bool IsLowMemoryDevice() {
+  static const bool low = [NSProcessInfo processInfo].physicalMemory <= (4608ULL << 20);
+  return low;
+}
+uint64_t PurgeIdleFrames() { return IsLowMemoryDevice() ? 8 : 30; }
+uint64_t CacheIdleFrames() { return IsLowMemoryDevice() ? 120 : 600; }
 
 // MetalFX temporal on (any size). Read once per frame by the recording
 // (Frame's motion and jitter follow it), so a change starts on a new frame.
@@ -1906,10 +1911,11 @@ void Arm(uint32_t address, size_t size) {
 
 template <typename Map>
 void Sweep(Map& cache, bool purge = false) {
-  if (!purge && (frame_counter & 255) != 0) {
+  const uint64_t mask = IsLowMemoryDevice() ? 63 : 255;
+  if (!purge && (frame_counter & mask) != 0) {
     return;
   }
-  const uint64_t idle_frames = purge ? kPurgeIdleFrames : 600;
+  const uint64_t idle_frames = purge ? PurgeIdleFrames() : CacheIdleFrames();
   for (auto it = cache.begin(); it != cache.end();) {
     it = frame_counter - it->second.last_used > idle_frames ? cache.erase(it) : std::next(it);
   }
@@ -1917,8 +1923,13 @@ void Sweep(Map& cache, bool purge = false) {
 
 std::unordered_map<FetchKey, CacheEntry<Texture>, FetchKeyHash> texture_cache;
 // Textures in use (each on the GPU once drawn; its CPU copy freed then).
-constexpr size_t kNativeDecodedTextureCacheBudgetBytes = 384u << 20;
-constexpr uint64_t kNativeTextureCacheIdleFrames = 120;
+// On 4 GB iPhones (<= 4.5 GiB RAM), use tighter cache budgets so transitions
+// stay well below iOS's ~2.1 GiB Jetsam limit.
+size_t DecodedTextureCacheBudgetBytes(bool purge) {
+  if (IsLowMemoryDevice()) return purge ? (64u << 20) : (128u << 20);
+  return purge ? (192u << 20) : (384u << 20);
+}
+uint64_t TextureCacheIdleFrames() { return IsLowMemoryDevice() ? 60 : 120; }
 
 size_t DecodedTextureCacheBytes() {
   size_t bytes = 0;
@@ -1932,9 +1943,10 @@ size_t DecodedTextureCacheBytes() {
 void SweepTextureCache() {
   static PurgeSeen purge_seen;
   const bool purge = purge_seen.Take();
-  if (!purge && (frame_counter & 63) != 0) return;
+  const uint64_t mask = IsLowMemoryDevice() ? 31 : 63;
+  if (!purge && (frame_counter & mask) != 0) return;
 
-  const uint64_t idle_frames = purge ? kPurgeIdleFrames : kNativeTextureCacheIdleFrames;
+  const uint64_t idle_frames = purge ? PurgeIdleFrames() : TextureCacheIdleFrames();
   for (auto it = texture_cache.begin(); it != texture_cache.end();) {
     const bool idle = frame_counter - it->second.last_used > idle_frames;
     // Keep data owned by an in-flight frame or the GPU texture cache. The GPU
@@ -1944,8 +1956,9 @@ void SweepTextureCache() {
              : std::next(it);
   }
 
+  const size_t budget = DecodedTextureCacheBudgetBytes(purge);
   size_t bytes = DecodedTextureCacheBytes();
-  if (bytes <= kNativeDecodedTextureCacheBudgetBytes) return;
+  if (bytes <= budget) return;
 
   std::vector<std::pair<uint64_t, FetchKey>> candidates;
   candidates.reserve(texture_cache.size());
@@ -1959,7 +1972,7 @@ void SweepTextureCache() {
     if (it == texture_cache.end() || !it->second.value || it->second.value.use_count() != 1) continue;
     bytes -= it->second.value->bytes;
     texture_cache.erase(it);
-    if (bytes <= kNativeDecodedTextureCacheBudgetBytes) break;
+    if (bytes <= budget) break;
   }
 }
 
@@ -5229,9 +5242,10 @@ void* GpuBufferForGeometry(__unsafe_unretained id<MTLDevice> device,const nfsmw:
 void SweepGpu() {
   static PurgeSeen purge_seen;
   const bool purge = purge_seen.Take();
-  if (!purge && (gpu_frame & 63) != 0) return;
+  const uint64_t mask = IsLowMemoryDevice() ? 31 : 63;
+  if (!purge && (gpu_frame & mask) != 0) return;
 
-  const uint64_t idle_frames = purge ? kPurgeIdleFrames : 600;
+  const uint64_t idle_frames = purge ? PurgeIdleFrames() : CacheIdleFrames();
   const uint32_t completed = gpu_frames_done.load(std::memory_order_acquire);
   for (auto it = gpu_buffers.begin(); it != gpu_buffers.end();) {
     if (gpu_frame - it->second.last_used > idle_frames && it->second.last_submission <= completed) {
