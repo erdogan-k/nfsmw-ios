@@ -11,7 +11,7 @@ The Xbox 360 PowerPC code is recompiled ahead of time for Apple arm64 using
 Metal renderer for the game's shaders.
 
 > **You need your own copy of the game.** The app on the
-> [Releases](https://github.com/bep1s69/nfsmw-ios/releases) page contains no game
+> [Releases](https://github.com/erdogan-k/nfsmw-ios/releases) page contains no game
 > files: no textures, models, sounds, music, videos or tracks. It reads all of
 > them from your own ISO of the Xbox 360 game. This repository contains no
 > game files and no translated game code. See [Legal](#legal).
@@ -81,11 +81,11 @@ for the full release notes.
 
 ## Requirements
 
-**The game**: an ISO of *Need for Speed: Most Wanted* for Xbox 360, **USA
-edition** (title ID `454107D9`) or **PAL Europe** (English, `default.xex`
-SHA-256 `e2ea2ff1…`), dumped from your own disc. The IPA on the Releases page is
-built for USA; for PAL Europe, build it yourself from your ISO (below). Other
-editions are not supported by the iOS build yet.
+**The game**: an ISO of *Need for Speed: Most Wanted* for Xbox 360, **PAL Europe (EU)**
+(English, title ID `454107D9`, `default.xex` SHA-256 `e2ea2ff1…`) or **USA edition**,
+dumped from your own disc. This fork builds for **PAL Europe (EU)** (and also supports
+single-IPA multi-edition USA + PAL Europe builds via `--multi` or the included GitHub
+Actions workflow). Other editions are not supported by the iOS build yet.
 
 **To play**: an iPhone or iPad on **iOS or iPadOS 18 or later**. Tested on an
 iPad Pro M4 and an iPhone 17 Pro Max; A16 iPhones (iPhone 14 Pro / Pro Max) and
@@ -105,8 +105,8 @@ developer account needed. Reports from other devices are very welcome (see
 
 ## Installing and first start
 
-1. Download `NFS-Most-Wanted-<version>.ipa` from the
-   [Releases](https://github.com/bep1s69/nfsmw-ios/releases) page (or
+1. Download `NFSMW-PAL-EU-<version>.ipa` from the
+   [Releases](https://github.com/erdogan-k/nfsmw-ios/releases) page (or
    [build it yourself](#building-it-yourself)).
 2. Import it into LiveContainer (LiveContainer signs it with its own
    certificate). Open the app once.
@@ -154,23 +154,26 @@ and when and on which device each was last saved.
 
 ## Building it yourself
 
-Use a separate SDK and build directory for the multiplayer-enabled 0.6.0
-tree. Keep your own USA disc dump outside version control.
+Use a separate SDK and build directory for the multiplayer-enabled 0.6.x
+tree. Keep your own PAL Europe (EU) or USA disc dump outside version control.
 
 ```sh
-git clone https://github.com/bep1s69/nfsmw-ios.git
+git clone https://github.com/erdogan-k/nfsmw-ios.git
 cd nfsmw-ios
 
 python3 tools/ios/prepare_sdk.py --sdk ../nfsmw-multiplayer-sdk
-python3 tools/fase1_extraer.py "/path/to/your/NFSMW-USA.iso" --solo-xex
+python3 tools/fase1_extraer.py "/path/to/your/NFSMW-Europe.iso" --solo-xex
 python3 tools/ios/generate_code.py --sdk ../nfsmw-multiplayer-sdk
-python3 tools/ios/patch_game_extra_options.py
 
 cmake --preset ios -S ios -B "$HOME/Library/Caches/nfsmw-ios/build-0.6" \
   -DNFSMW_SDK="$PWD/../nfsmw-multiplayer-sdk"
 cmake --build "$HOME/Library/Caches/nfsmw-ios/build-0.6" --target ipa -j 12
 # Output: ios/build/NFSMW.ipa
 ```
+
+For a single IPA supporting both PAL Europe and USA ISOs at runtime, run
+`generate_code.py --multi` once with each edition's `default.xex` before running CMake.
+You can also build without a Mac using `.github/workflows/build-ios.yml`.
 
 The first build takes a while (on an M-series Mac, 20-40 minutes): the whole SDK
 and 133 generated files, each of which can take more than 2 GB of RAM to
@@ -377,8 +380,8 @@ recompilation projects ship theirs. It contains **none** of the game's assets:
 no textures, models, sounds, music, videos, text or tracks. The app does not
 download anything; it reads the game's data from an ISO you provide.
 
-**You must own the game.** Use an ISO dumped from your own disc of the USA
-Xbox 360 edition. Do not ask for, or share, ISOs or game files in this
+**You must own the game.** Use an ISO dumped from your own disc of the PAL Europe (EU)
+or USA Xbox 360 edition. Do not ask for, or share, ISOs or game files in this
 project's issues or discussions.
 
 This project is licensed under the **GNU General Public License v3.0** (see
