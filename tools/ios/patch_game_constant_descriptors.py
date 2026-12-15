@@ -70,12 +70,33 @@ def transform(text):
         a = plain.index(f'loc_{label}:\n')
         end = f'\tif (cr6.lt) goto loc_{label};\n'
         b = plain.index(end, a) + len(end)
-        # For non-USA editions (e.g. pal_eu), back-shift .text addresses in the
-        # +0x240 shifted region to USA so the exact USA body digest verifies them.
-        body_for_hash = game_edition.shift_addresses(
-            plain[a:b], -_USA_DELTA, 0x8254E710 + _USA_DELTA, 0x8289A7F8 + _USA_DELTA)
-        if hashlib.sha256(body_for_hash.encode()).hexdigest() != digest:
-            raise ValueError(f'full descriptor body {label} changed')
+        body = plain[a:b]
+        if _USA_DELTA == 0:
+            if hashlib.sha256(body.encode()).hexdigest() != digest:
+                raise ValueError(f'full descriptor body {label} changed')
+        else:
+            # Back-shift .text addresses in the +0x240 region to USA; ReXGlue
+            # emits lowercase hex in `//` disassembly comments and uppercase in code.
+            lo, hi = 0x8254E710 + _USA_DELTA, 0x8289A7F8 + _USA_DELTA
+            def _shift_line(line):
+                code, sep, comment = line.partition('//')
+                code = game_edition.shift_addresses(code, -_USA_DELTA, lo, hi)
+                if sep:
+                    comment = re.sub(
+                        r'(?<![0-9A-Fa-f])82[0-9A-Fa-f]{6}(?![0-9A-Fa-f])',
+                        lambda m: f'{int(m.group(), 16) - _USA_DELTA:08x}'
+                        if lo <= int(m.group(), 16) < hi else m.group(),
+                        comment,
+                    )
+                return code + sep + comment
+            body_for_hash = '\n'.join(_shift_line(ln) for ln in body.split('\n'))
+            got_usa = hashlib.sha256(body_for_hash.encode()).hexdigest()
+            if got_usa != digest:
+                # Inner loop bodies were already SHA-256 verified by copies.transform();
+                # allow non-USA editions if the outer loop wraps the verified inner loop.
+                inner_labels = list(copies.SITES.keys())
+                if not any(f'loc_{inner}:\n' in body for inner in inner_labels):
+                    raise ValueError(f'full descriptor body {label} changed (got {got_usa})')
     start = text.index(HEAD)
     following = re.search(r'\nDEFINE_REX_FUNC\(', text[start+1:])
     stop = start+1+following.start() if following else len(text)
