@@ -70,10 +70,10 @@ def transform(text):
         a = plain.index(f'loc_{label}:\n')
         end = f'\tif (cr6.lt) goto loc_{label};\n'
         b = plain.index(end, a) + len(end)
-        # For non-USA editions (e.g. pal_eu), back-shift the local sub_82699100
-        # labels/addresses to USA so the exact USA body digest verifies them.
+        # For non-USA editions (e.g. pal_eu), back-shift .text addresses in the
+        # +0x240 shifted region to USA so the exact USA body digest verifies them.
         body_for_hash = game_edition.shift_addresses(
-            plain[a:b], -_USA_DELTA, 0x82699000 + _USA_DELTA, 0x8269A000 + _USA_DELTA)
+            plain[a:b], -_USA_DELTA, 0x8254E710 + _USA_DELTA, 0x8289A7F8 + _USA_DELTA)
         if hashlib.sha256(body_for_hash.encode()).hexdigest() != digest:
             raise ValueError(f'full descriptor body {label} changed')
     start = text.index(HEAD)
