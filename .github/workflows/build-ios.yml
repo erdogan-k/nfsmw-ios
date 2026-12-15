@@ -88,12 +88,34 @@ jobs:
             python3 tools/ios/generate_code.py --sdk "$SDK" --xex "$RUNNER_TEMP/xex/usa/default.xex"
           fi
 
+      - name: Fetch NativeShaders from official release
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/official-ipa" "$RUNNER_TEMP/native-shaders"
+          gh release download -R bep1s69/nfsmw-ios --pattern "*.ipa" -D "$RUNNER_TEMP/official-ipa" --clobber
+          OFFICIAL_IPA=$(ls "$RUNNER_TEMP/official-ipa"/*.ipa | head -n 1)
+          unzip -q -o "$OFFICIAL_IPA" "Payload/NFSMW.app/NativeShaders/*" -d "$RUNNER_TEMP/official-ipa/extracted" || true
+          if [ -d "$RUNNER_TEMP/official-ipa/extracted/Payload/NFSMW.app/NativeShaders" ]; then
+            cp -R "$RUNNER_TEMP/official-ipa/extracted/Payload/NFSMW.app/NativeShaders/." "$RUNNER_TEMP/native-shaders/"
+            ls -1 "$RUNNER_TEMP/native-shaders" | wc -l
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       - name: Configure and build NFSMW.ipa
         run: |
           set -euo pipefail
+          EXTRA_CMAKE_ARGS=()
+          if [ -d "$RUNNER_TEMP/native-shaders" ] && [ -n "$(ls -A "$RUNNER_TEMP/native-shaders")" ]; then
+            EXTRA_CMAKE_ARGS+=("-DNFSMW_NATIVE_SHADERS_DIR=$RUNNER_TEMP/native-shaders")
+          fi
+          if [ -f "$RUNNER_TEMP/native-shaders/pipeline_keys.bin" ]; then
+            EXTRA_CMAKE_ARGS+=("-DNFSMW_NATIVE_PIPELINE_KEYS=$RUNNER_TEMP/native-shaders/pipeline_keys.bin")
+          fi
           cmake --preset ios -S ios -B "$RUNNER_TEMP/build" \
             -DNFSMW_SDK="$RUNNER_TEMP/nfsmw-sdk" \
-            -DNFSMW_JOBS_RECOMP="${{ inputs.jobs_recomp }}"
+            -DNFSMW_JOBS_RECOMP="${{ inputs.jobs_recomp }}" \
+            "${EXTRA_CMAKE_ARGS[@]}"
           cmake --build "$RUNNER_TEMP/build" --target ipa -j 3
           ls -lh ios/build/NFSMW.ipa
 
